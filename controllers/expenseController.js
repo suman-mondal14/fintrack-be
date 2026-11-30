@@ -494,15 +494,54 @@ const updateExpense = async (req, res) => {
       });
     }
 
-    if (title) expense.title = title.trim();
-    if (amount !== undefined) expense.amount = Math.round(Number(amount) * 100) / 100;
-    if (category) expense.category = category.trim();
-    if (type) {
+    if (title !== undefined) {
+      const cleanTitle = String(title).trim();
+      if (!cleanTitle) {
+        return res.status(400).json({
+          success: false,
+          message: 'Expense title cannot be empty'
+        });
+      }
+      expense.title = cleanTitle;
+    }
+
+    if (amount !== undefined) {
+      const numAmount = Number(amount);
+      if (isNaN(numAmount) || numAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Expense amount must be a valid positive number'
+        });
+      }
+      expense.amount = Math.round(numAmount * 100) / 100;
+    }
+
+    if (category !== undefined) {
+      expense.category = String(category).trim() || 'Others';
+    }
+
+    if (type !== undefined) {
       expense.type = determineExpenseType(expense.category, expense.title, type);
     }
-    if (date) expense.date = new Date(date);
-    if (paymentMethod) expense.paymentMethod = paymentMethod;
-    if (notes !== undefined) expense.notes = notes.trim();
+
+    if (date !== undefined && date !== '') {
+      const parsedDate = new Date(date);
+      if (isNaN(parsedDate.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid expense date provided'
+        });
+      }
+      expense.date = parsedDate;
+    }
+
+    if (paymentMethod !== undefined) {
+      expense.paymentMethod = String(paymentMethod).trim() || 'UPI';
+    }
+
+    if (notes !== undefined) {
+      expense.notes = String(notes).trim();
+    }
 
     const updatedExpense = await expense.save();
 
@@ -513,6 +552,12 @@ const updateExpense = async (req, res) => {
     });
   } catch (error) {
     console.error('Update Expense Error:', error.message);
+    if (error.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid expense ID'
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'Server error updating expense',
