@@ -1,6 +1,39 @@
 const Expense = require('../models/Expense');
+const FinancialProfile = require('../models/FinancialProfile');
 const { processUserAutoEmis } = require('../services/emiScheduler');
 const { EXPENSE_CATEGORIES, normalizeCategory, determineExpenseType } = require('../config/categories');
+
+/**
+ * Convert a Date or date string to YYYY-MM month key (defaults to current month)
+ */
+const getMonthKeyFromDate = (dateVal) => {
+  const parsed = dateVal ? new Date(dateVal) : new Date();
+  const safeDate = isNaN(parsed.getTime()) ? new Date() : parsed;
+  return `${safeDate.getFullYear()}-${String(safeDate.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/**
+ * Verify a FinancialProfile exists for every target month before recording transactions.
+ * Returns { ok: true } or { ok: false, missingMonth }
+ */
+const ensureConfiguredFinancialPlan = async (userId, monthKeys) => {
+  const uniqueMonths = [...new Set((monthKeys || []).filter(Boolean))];
+  if (uniqueMonths.length === 0) {
+    return { ok: false, missingMonth: getMonthKeyFromDate(new Date()) };
+  }
+
+  const plans = await FinancialProfile.find({
+    user: userId,
+    month: { $in: uniqueMonths }
+  }).select('month');
+
+  const configured = new Set(plans.map((p) => p.month));
+  const missingMonth = uniqueMonths.find((m) => !configured.has(m));
+  if (missingMonth) {
+    return { ok: false, missingMonth };
+  }
+  return { ok: true };
+};
 
 /**
  * Initialize Google GenAI client dynamically to support both CommonJS and ESM
@@ -38,6 +71,16 @@ const uploadAndExtractExpense = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Please upload a payment screenshot image (field name: "screenshot")'
+      });
+    }
+
+    // 1b. Require at least one configured financial plan before calling AI
+    const hasAnyPlan = await FinancialProfile.exists({ user: req.user.id });
+    if (!hasAnyPlan) {
+      return res.status(400).json({
+        success: false,
+        code: 'FINANCIAL_PLAN_REQUIRED',
+        message: 'Please configure your financial plan in Profile before adding transactions.'
       });
     }
 
@@ -262,6 +305,19 @@ Extraction Guidelines:
       });
     }
 
+    // Ensure every extracted transaction's month has a configured FinancialProfile
+    const planCheck = await ensureConfiguredFinancialPlan(
+      req.user.id,
+      validItems.map((item) => getMonthKeyFromDate(item.date))
+    );
+    if (!planCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'FINANCIAL_PLAN_REQUIRED',
+        message: `Please configure your financial plan for ${planCheck.missingMonth} in Profile before adding transactions.`
+      });
+    }
+
     // 5. Automatically save all extracted expenses in MongoDB linked to req.user.id
     const expensesToInsert = validItems.map((item) => ({
       user: req.user.id,
@@ -338,6 +394,16 @@ const createExpense = async (req, res) => {
       });
     }
 
+    const targetDate = date ? new Date(date) : new Date();
+    const planCheck = await ensureConfiguredFinancialPlan(req.user.id, [getMonthKeyFromDate(targetDate)]);
+    if (!planCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'FINANCIAL_PLAN_REQUIRED',
+        message: `Please configure your financial plan for ${planCheck.missingMonth} in Profile before adding transactions.`
+      });
+    }
+
     const cleanCat = category ? category.trim() : 'Others';
     const cleanTitle = title.trim();
     const finalType = determineExpenseType(cleanCat, cleanTitle, type);
@@ -349,7 +415,7 @@ const createExpense = async (req, res) => {
       amount: cleanAmount,
       category: cleanCat,
       type: finalType,
-      date: date ? new Date(date) : new Date(),
+      date: targetDate,
       paymentMethod: paymentMethod || 'UPI',
       notes: notes ? notes.trim() : ''
     });
