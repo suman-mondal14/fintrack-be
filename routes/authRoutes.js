@@ -4,7 +4,8 @@ const {
   registerUser,
   loginUser,
   getUserProfile,
-  updateUserProfile
+  updateUserProfile,
+  verifyPassword
 } = require('../controllers/authController');
 const { verifyToken } = require('../middleware/authMiddleware');
 
@@ -13,6 +14,7 @@ router.post('/register', registerUser);
 router.post('/login', loginUser);
 
 // Protected routes (Requires Bearer Token)
+router.post('/verify-password', verifyToken, verifyPassword);
 router.route('/profile')
   .get(verifyToken, getUserProfile)
   .put(verifyToken, updateUserProfile);

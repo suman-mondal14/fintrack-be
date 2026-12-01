@@ -242,10 +242,57 @@ const updateUserProfile = async (req, res) => {
   }
 };
 
+/**
+ * @desc    Verify logged-in user's password before revealing sensitive info
+ * @route   POST /api/auth/verify-password
+ * @access  Protected (Requires JWT)
+ */
+const verifyPassword = async (req, res) => {
+  try {
+    const { password } = req.body;
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter your password'
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    const isMatch = await bcrypt.compare(String(password), user.password);
+    if (!isMatch) {
+      return res.status(403).json({
+        success: false,
+        message: 'Incorrect password. Please try again.'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      verified: true
+    });
+  } catch (error) {
+    console.error('Verify Password Error:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error verifying password',
+      error: error.message
+    });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   getUserProfile,
-  updateUserProfile
+  updateUserProfile,
+  verifyPassword
 };
 
