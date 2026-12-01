@@ -47,7 +47,7 @@ const uploadAndExtractExpense = async (req, res) => {
 
     const ai = await getGeminiClient();
 
-    const prompt = `Analyze this payment receipt or transaction screenshot (e.g., GPay, PhonePe, Paytm, CRED, Bank Passbook, or Banking App statement).
+    const prompt = `Analyze this payment receipt or transaction screenshot (e.g., GPay, PhonePe, Paytm, SuperMoney, Slice, Navi, CRED, Amazon Pay, BHIM, Bank Passbook, or Banking App statement).
 The image may contain a SINGLE payment receipt OR a TRANSACTION HISTORY list containing MULTIPLE transactions.
 Extract EVERY individual payment/expense transaction shown and return strictly a valid JSON object with no markdown formatting, no code fences, and no explanations:
 {
@@ -57,11 +57,19 @@ Extract EVERY individual payment/expense transaction shown and return strictly a
       "amount": <Exact transaction amount with full paise/cents preserved as a pure number, e.g. 1194.24, 253.50, or 40.00. NEVER drop or round down paise/decimals.>,
       "category": "<Exact match from allowed categories below>",
       "type": "<One of: 'Pocket Money', 'Wish'>",
-      "paymentMethod": "<One of: UPI, GPay, PhonePe, Paytm, Credit Card, Debit Card, Net Banking, Cash, Others>",
+      "paymentMethod": "<One of: UPI, Credit Card, Debit Card, Net Banking, Cash, Others>",
       "date": "<ISO 8601 Date string YYYY-MM-DD if visible on receipt/list, or null>"
     }
   ]
 }
+
+Payment Method Rules:
+- Always return "UPI" for ANY UPI payment regardless of which UPI app was used (do NOT return app names like GPay, PhonePe, Paytm, SuperMoney, Slice, Navi, CRED, or BHIM—always normalize them to "UPI").
+- Use "Credit Card" for credit card bills, card swipes, or online credit card payments (unless paid via RuPay UPI, in which case "UPI" is fine).
+- Use "Debit Card" for debit card / ATM card payments.
+- Use "Net Banking" for NEFT, RTGS, IMPS, or direct internet banking transfers.
+- Use "Cash" for cash receipts/bills.
+- Use "Others" only if none of the above apply.
 
 Allowed Categories & Classification Rules:
 - "Groceries": Supermarkets, kirana, daily essentials, milk, vegetables, provisions (e.g., Apna Mart, DMart, Blinkit, Zepto, BigBasket, Instamart).
@@ -86,7 +94,8 @@ Extraction Guidelines:
 - If date is visible (e.g., "7th Nov"), assume year 2026 (or current year) -> "2026-11-07".
 - Ignore incoming received money, refunds, or cashback if clearly indicated; focus on debits/payments/expenses.
 - If the merchant/recipient is unclear, use "Payment".
-- If paymentMethod cannot be determined, use "UPI".`;
+- If paymentMethod cannot be determined, default to "UPI".`;
+
 
     // 3. Call Gemini model with prioritized models list
     const candidateModels = [
