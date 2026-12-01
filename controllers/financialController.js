@@ -44,6 +44,14 @@ const saveOrUpdateFinancialProfile = async (req, res) => {
       });
     }
 
+    const currentMonthStr = getCurrentMonthString();
+    if (targetMonth < currentMonthStr) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot configure a financial plan for a past month (${targetMonth}). Plans can only be set for the current (${currentMonthStr}) or upcoming months.`
+      });
+    }
+
     // 2. Build update payload
     const profileFields = {
       user: userId,
@@ -134,8 +142,8 @@ const getFinancialProfile = async (req, res) => {
       month: targetMonth
     }).select('-investmentsSip');
 
-    // If no document found with targetMonth, check if there is an unversioned legacy document without 'month'
-    if (!profile) {
+    // If no document found with targetMonth, check if there is an unversioned legacy document without 'month' (only for current/upcoming months)
+    if (!profile && targetMonth >= getCurrentMonthString()) {
       profile = await FinancialProfile.findOne({
         user: userId,
         month: { $exists: false }

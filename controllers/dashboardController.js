@@ -31,11 +31,8 @@ const getDashboardSummary = async (req, res) => {
 
     const targetMonthStr = `${year}-${String(month).padStart(2, '0')}`;
 
-    // 1. Fetch user's financial profile for this month (fallback to most recent plan)
-    let profile = await FinancialProfile.findOne({ user: req.user.id, month: targetMonthStr });
-    if (!profile) {
-      profile = await FinancialProfile.findOne({ user: req.user.id }).sort({ month: -1 });
-    }
+    // 1. Strictly fetch user's financial profile for this target month only
+    const profile = await FinancialProfile.findOne({ user: req.user.id, month: targetMonthStr });
 
     const totalMonthlyIncome = profile?.monthlyIncome || 0;
 
@@ -394,9 +391,6 @@ const getSavingsByMonth = async (req, res) => {
       }
     });
 
-    // Fallback profile for active months that lack an explicit plan
-    let fallbackProfile = await FinancialProfile.findOne({ user: req.user.id }).sort({ month: -1 }).lean();
-
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     let yearlyIncome = 0;
     let yearlyExpenses = 0;
@@ -416,8 +410,8 @@ const getSavingsByMonth = async (req, res) => {
       const hasExpenses = !!(expenseMap[monthNum]?.totalAmount > 0);
       const isCurrentMonth = (year === currentYear && monthNum === currentMonth);
 
-      // 1. If month is before account creation and has no records, zero out
-      if (isBeforeCreation && !hasPlan && !hasExpenses) {
+      // 1. If month is before account creation and has no plan, zero out
+      if (isBeforeCreation && !hasPlan) {
         return {
           monthIndex: monthNum,
           month: name,
@@ -432,9 +426,8 @@ const getSavingsByMonth = async (req, res) => {
         };
       }
 
-      // 2. If month has no plan and no expenses, and is not the current active month:
-      // Zero out! Do NOT fabricate phantom income or savings for months not in DB
-      if (!hasPlan && !hasExpenses && !isCurrentMonth) {
+      // 2. Only show savings trends for months where the user configured a financial plan
+      if (!hasPlan) {
         return {
           monthIndex: monthNum,
           month: name,
@@ -449,8 +442,8 @@ const getSavingsByMonth = async (req, res) => {
         };
       }
 
-      // 3. For active month or months with recorded activity/plan, compute accurately
-      const activePlan = planMap[monthNum] || (isCurrentMonth ? fallbackProfile : null);
+      // 3. Strictly use the plan for this specific month only
+      const activePlan = planMap[monthNum];
       const income = Number(activePlan?.monthlyIncome) || 0;
       const expense = Math.round((expenseMap[monthNum]?.totalAmount || 0) * 100) / 100;
       const count = expenseMap[monthNum]?.count || 0;
@@ -528,10 +521,6 @@ const getSavingsByYear = async (req, res) => {
       }
     });
 
-    const fallbackProfile = allPlans.length > 0
-      ? [...allPlans].sort((a, b) => (b.month || '').localeCompare(a.month || ''))[0]
-      : null;
-
     // 2. Fetch all expenses aggregated by year and month
     const expenseAgg = await Expense.aggregate([
       { $match: { user: userId } },
@@ -585,17 +574,12 @@ const getSavingsByYear = async (req, res) => {
         const hasPlan = !!plan;
         const hasExpenses = !!(expData && expData.totalAmount > 0);
 
-        // Skip months before account creation with no data
-        if (isBeforeCreation && !hasPlan && !hasExpenses) {
+        // Only include months where a financial plan was configured
+        if (!hasPlan) {
           continue;
         }
 
-        // Skip months with no plan and no expenses that are not the current active month
-        if (!hasPlan && !hasExpenses && !isCurrent) {
-          continue;
-        }
-
-        const activePlan = plan || (isCurrent ? fallbackProfile : null);
+        const activePlan = plan;
         const monthIncome = Number(activePlan?.monthlyIncome) || 0;
         const monthExpense = expData?.totalAmount || 0;
         const count = expData?.count || 0;

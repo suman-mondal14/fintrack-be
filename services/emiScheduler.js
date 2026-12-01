@@ -16,28 +16,64 @@ const parseDueDateToDay = (dueDateStr) => {
 };
 
 /**
+ * Removes any orphan auto-debited EMI expenses belonging to months where the user has no FinancialProfile.
+ * Manual / uploaded expenses (isAutoDebit !== true) are never touched.
+ * @param {string} userId
+ * @returns {Promise<number>} Number of orphan auto-debit expenses removed
+ */
+const cleanupOrphanAutoEmis = async (userId) => {
+  const [plans, autoExpenses] = await Promise.all([
+    FinancialProfile.find({ user: userId }).select('month').lean(),
+    Expense.find({ user: userId, isAutoDebit: true }).select('_id date').lean()
+  ]);
+
+  if (!autoExpenses || autoExpenses.length === 0) {
+    return 0;
+  }
+
+  const configuredMonths = new Set(plans.map((p) => p.month).filter(Boolean));
+  const orphanIds = [];
+
+  for (const exp of autoExpenses) {
+    const d = new Date(exp.date);
+    if (isNaN(d.getTime())) continue;
+    const expMonthStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    if (!configuredMonths.has(expMonthStr)) {
+      orphanIds.push(exp._id);
+    }
+  }
+
+  if (orphanIds.length === 0) {
+    return 0;
+  }
+
+  const delRes = await Expense.deleteMany({ _id: { $in: orphanIds }, user: userId, isAutoDebit: true });
+  return delRes?.deletedCount || 0;
+};
+
+/**
  * Checks and auto-creates EMI expenses for a single user
  * @param {string} userId - User ObjectId
- * @returns {Promise<{ success: boolean, added: number, skipped: number, details: Array }>}
+ * @returns {Promise<{ success: boolean, added: number, skipped: number, cleaned: number, details: Array }>}
  */
 const processUserAutoEmis = async (userId) => {
-  const result = { success: true, added: 0, skipped: 0, details: [] };
+  const result = { success: true, added: 0, skipped: 0, cleaned: 0, details: [] };
 
   try {
+    // Clean up any auto-debited EMIs in months that have no configured financial plan
+    result.cleaned = await cleanupOrphanAutoEmis(userId);
+
     const now = new Date();
     const currentDay = now.getDate();
     const currentMonth = now.getMonth();
     const currentYear = now.getFullYear();
     const currentMonthStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
-    // 1. Condition: Verify if financial plan exists for current month (or fallback to latest plan)
-    let profile = await FinancialProfile.findOne({ user: userId, month: currentMonthStr });
-    if (!profile) {
-      profile = await FinancialProfile.findOne({ user: userId }).sort({ month: -1 });
-    }
+    // 1. Strictly verify that a financial plan exists for the current month (never fall back to other months)
+    const profile = await FinancialProfile.findOne({ user: userId, month: currentMonthStr });
 
     if (!profile) {
-      result.details.push({ message: 'No financial plan found for user.' });
+      result.details.push({ message: `No financial plan found for ${currentMonthStr}.` });
       return result;
     }
 
@@ -145,24 +181,37 @@ const processUserAutoEmis = async (userId) => {
  */
 const processAllUsersAutoEmis = async () => {
   try {
-    const userIds = await FinancialProfile.distinct('user', { 'emis.0': { $exists: true } });
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [planUsers, autoDebitUsers] = await Promise.all([
+      FinancialProfile.distinct('user', {
+        month: currentMonthStr,
+        'emis.0': { $exists: true }
+      }),
+      Expense.distinct('user', { isAutoDebit: true })
+    ]);
 
-    if (!userIds || userIds.length === 0) {
+    const userIdSet = new Set([
+      ...(planUsers || []).map((id) => String(id)),
+      ...(autoDebitUsers || []).map((id) => String(id))
+    ]);
+
+    if (userIdSet.size === 0) {
       return { totalProfiles: 0, totalAdded: 0 };
     }
 
     let totalAdded = 0;
 
-    for (const userId of userIds) {
+    for (const userId of userIdSet) {
       const res = await processUserAutoEmis(userId);
       totalAdded += res.added;
     }
 
     if (totalAdded > 0) {
-      console.log(`[Auto-EMI] Auto-debited ${totalAdded} EMI expense(s) across ${userIds.length} user(s).`);
+      console.log(`[Auto-EMI] Auto-debited ${totalAdded} EMI expense(s) across ${userIdSet.size} user(s).`);
     }
 
-    return { totalUsers: userIds.length, totalAdded };
+    return { totalUsers: userIdSet.size, totalAdded };
   } catch (error) {
     console.error('[Auto-EMI] Global processing error:', error.message);
     return { error: error.message };
@@ -197,6 +246,7 @@ const startEmiScheduler = () => {
 
 module.exports = {
   parseDueDateToDay,
+  cleanupOrphanAutoEmis,
   processUserAutoEmis,
   processAllUsersAutoEmis,
   startEmiScheduler
