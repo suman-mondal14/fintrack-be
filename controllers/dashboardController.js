@@ -623,10 +623,115 @@ const getSavingsByYear = async (req, res) => {
   }
 };
 
+/**
+ * @desc    Get daily aggregated expenses for a specific month (Day 1 to last day of month)
+ * @route   GET /api/dashboard/expenses-by-day?year=YYYY&month=M
+ * @access  Protected
+ */
+const getExpensesByDay = async (req, res) => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user.id);
+    const now = new Date();
+    const year = parseInt(req.query.year, 10) || now.getFullYear();
+    const parsedMonth = parseInt(req.query.month, 10) || (now.getMonth() + 1);
+    const month = Math.min(12, Math.max(1, parsedMonth));
+
+    const startOfMonth = new Date(year, month - 1, 1);
+    const endOfMonth = new Date(year, month, 0, 23, 59, 59, 999);
+    const daysInMonth = new Date(year, month, 0).getDate();
+
+    const dailyAggregation = await Expense.aggregate([
+      {
+        $match: {
+          user: userId,
+          date: { $gte: startOfMonth, $lte: endOfMonth }
+        }
+      },
+      {
+        $group: {
+          _id: { $dayOfMonth: '$date' },
+          totalAmount: { $sum: '$amount' },
+          count: { $sum: 1 }
+        }
+      },
+      {
+        $sort: { '_id': 1 }
+      }
+    ]);
+
+    const dayMap = {};
+    dailyAggregation.forEach((item) => {
+      dayMap[item._id] = {
+        totalAmount: item.totalAmount,
+        count: item.count
+      };
+    });
+
+    const monthPadded = String(month).padStart(2, '0');
+    const formattedData = Array.from({ length: daysInMonth }, (_, i) => {
+      const day = i + 1;
+      return {
+        day,
+        date: `${year}-${monthPadded}-${String(day).padStart(2, '0')}`,
+        totalAmount: Math.round((dayMap[day]?.totalAmount || 0) * 100) / 100,
+        count: dayMap[day]?.count || 0
+      };
+    });
+
+    const monthTotal = Math.round(formattedData.reduce((acc, curr) => acc + curr.totalAmount, 0) * 100) / 100;
+
+    // Backend stats: Peak, Lowest (across days with spend), and Average Per Day
+    const spendingDays = formattedData.filter((d) => d.totalAmount > 0);
+    let peak = { amount: 0, day: null };
+    let lowest = { amount: 0, day: null };
+
+    if (spendingDays.length > 0) {
+      const peakEntry = spendingDays.reduce((best, curr) => (curr.totalAmount > best.totalAmount ? curr : best), spendingDays[0]);
+      const lowEntry = spendingDays.reduce((best, curr) => (curr.totalAmount < best.totalAmount ? curr : best), spendingDays[0]);
+      peak = { amount: peakEntry.totalAmount, day: peakEntry.day };
+      lowest = { amount: lowEntry.totalAmount, day: lowEntry.day };
+    }
+
+    const isCurrentCalendarMonth = year === now.getFullYear() && month === (now.getMonth() + 1);
+    const maxDayWithSpend = spendingDays.length > 0 ? Math.max(...spendingDays.map((d) => d.day)) : 0;
+    const daysCounted = isCurrentCalendarMonth
+      ? Math.min(Math.max(now.getDate(), maxDayWithSpend, 1), daysInMonth)
+      : daysInMonth;
+
+    const averagePerDay = monthTotal > 0 && daysCounted > 0
+      ? Math.round((monthTotal / daysCounted) * 100) / 100
+      : 0;
+
+    return res.status(200).json({
+      success: true,
+      year,
+      month,
+      daysInMonth,
+      monthTotal,
+      stats: {
+        peak,
+        lowest,
+        averagePerDay,
+        activeDays: spendingDays.length,
+        daysCounted
+      },
+      data: formattedData
+    });
+  } catch (error) {
+    console.error('Expenses By Day Error:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error retrieving daily expenses',
+      error: error.message
+    });
+  }
+};
+
 module.exports = {
   getDashboardSummary,
   getExpensesByMonth,
   getExpensesByYear,
+  getExpensesByDay,
   getCategoryBreakdown,
   getRecentTransactions,
   getSavingsByMonth,

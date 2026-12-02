@@ -4,6 +4,7 @@ const {
   getDashboardSummary,
   getExpensesByMonth,
   getExpensesByYear,
+  getExpensesByDay,
   getCategoryBreakdown,
   getRecentTransactions,
   getSavingsByMonth,
@@ -17,6 +18,7 @@ router.use(verifyToken);
 router.get('/summary', getDashboardSummary);
 router.get('/expenses-by-month', getExpensesByMonth);
 router.get('/expenses-by-year', getExpensesByYear);
+router.get('/expenses-by-day', getExpensesByDay);
 router.get('/category-breakdown', getCategoryBreakdown);
 router.get('/recent-transactions', getRecentTransactions);
 router.get('/savings-by-month', getSavingsByMonth);
